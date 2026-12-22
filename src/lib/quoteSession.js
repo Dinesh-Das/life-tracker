@@ -1,4 +1,4 @@
-export const CURRENT_QUOTE_KEY = 'lt_current_quote_v3';
+export const CURRENT_QUOTE_KEY = 'lt_current_quote_v4';
 
 export function resetQuoteForNextLogin() {
     try {

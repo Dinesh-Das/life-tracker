@@ -3,19 +3,19 @@ import { QUOTES } from '../data/quotes';
 import { getQuoteGuide, modernizeArchaicLanguage } from './quoteGuide';
 
 describe('plain-language quote guide', () => {
-    it('provides an explanation and action for every quote topic', () => {
+    it('provides an explanation and concise action for every quote topic', () => {
         for (const quote of QUOTES) {
             const guide = getQuoteGuide(quote);
             expect(guide.meaning.length).toBeGreaterThan(40);
-            expect(guide.action.length).toBeGreaterThan(20);
+            expect(guide.action.length).toBeGreaterThanOrEqual(15);
+            expect(guide.action.length).toBeLessThanOrEqual(40);
         }
     });
 
-    it('uses the quote-specific plain meaning and action', () => {
+    it('uses the quote-specific action', () => {
         const quote = QUOTES[0];
 
         expect(getQuoteGuide(quote)).toMatchObject({
-            meaning: quote.meaning,
             action: quote.action,
         });
     });

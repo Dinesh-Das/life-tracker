@@ -1,26 +1,14 @@
-import { MOTIVATIONAL_QUOTES } from './motivationalQuotes';
-import CLASSIC_QUOTES from './quotes.generated.json';
+import { QUICK_QUOTES } from './quickQuotes';
 
-/**
- * Source-linked classic quotations live beside clearly labelled original
- * anime/workout motivation. `kind` prevents inspired writing from ever being
- * presented as dialogue spoken by a real person or character.
- */
-export const REAL_QUOTES = Object.freeze(CLASSIC_QUOTES.map(quote => Object.freeze({
-    ...quote,
-    kind: 'quotation',
-})));
-
-export const QUOTES = Object.freeze([...MOTIVATIONAL_QUOTES, ...REAL_QUOTES]);
+// Keep the public quote exports stable while the Hub uses the smaller,
+// purpose-built collection. The older long-form libraries remain available in
+// the repository, but are no longer loaded into the app bundle.
+export const REAL_QUOTES = Object.freeze([]);
+export const QUOTES = QUICK_QUOTES;
 export const QUOTE_COUNT = QUOTES.length;
 
-export const QUOTE_SOURCES = [...new Map(QUOTES.map(quote => [
-    `${quote.author}|${quote.source}`,
-    {
-        author: quote.author,
-        source: quote.source,
-        translator: quote.translator,
-        sourceUrl: quote.sourceUrl,
-        license: quote.license,
-    },
-])).values()];
+export const QUOTE_SOURCES = Object.freeze([Object.freeze({
+    author: 'LifeTracker',
+    source: 'Tiny Boosts',
+    license: 'Original writing for LifeTracker.',
+})]);

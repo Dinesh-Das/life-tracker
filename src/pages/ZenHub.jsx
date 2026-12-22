@@ -15,7 +15,6 @@ import {
 import { Link } from 'react-router';
 import WeeklyReviewCard from '../components/ui/WeeklyReviewCard';
 import { resetQuoteForNextLogin } from '../lib/quoteSession';
-import { getQuoteGuide } from '../lib/quoteGuide';
 
 const hubCards = [
     { title: "Daily Check-in",   desc: "Log your habits and mental state for today.",     icon: CheckSquare, to: "/daily",    delay: 0.1 },
@@ -30,7 +29,6 @@ function ZenHub() {
     const { currentMonth, currentYear } = useAppContext();
     const [quote, setQuote] = useState(null);
     const [quoteError, setQuoteError] = useState(false);
-    const guide = quote ? getQuoteGuide(quote) : null;
     const firstName = user?.getName?.()?.split(' ')[0] || user?.firstName || 'Friend';
 
     const todayStr = new Date().toLocaleDateString('en-US', {
@@ -98,9 +96,9 @@ function ZenHub() {
             </motion.div>
 
             {/* Quote card */}
-            <motion.div variants={item} className="glass-card" style={{ padding: '28px 32px', marginBottom: '28px', position: 'relative', overflow: 'hidden' }}>
+            <motion.div variants={item} className="glass-card" style={{ padding: '22px 24px', marginBottom: '28px', position: 'relative', overflow: 'hidden' }}>
                 <Sparkles
-                    style={{ position: 'absolute', right: '-8px', top: '-8px', width: '80px', height: '80px', color: 'rgba(45,79,65,0.15)', transform: 'rotate(12deg)' }}
+                    style={{ position: 'absolute', right: '-6px', top: '-6px', width: '58px', height: '58px', color: 'rgba(45,79,65,0.13)', transform: 'rotate(12deg)' }}
                 />
                 {!quote ? (
                     <div role={quoteError ? 'alert' : 'status'} style={{ position: 'relative', zIndex: 1 }}>
@@ -113,106 +111,41 @@ function ZenHub() {
                             </button>
                         )}
                     </div>
-                ) : <>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '12px', position: 'relative', zIndex: 1 }}>
-                    <span style={{
-                        fontFamily: 'var(--font-body)', fontSize: '10px', fontWeight: 800,
-                        letterSpacing: '0.1em', textTransform: 'uppercase', color: '#2d4f41',
-                        background: 'rgba(45,79,65,0.13)', border: '1px solid rgba(45,79,65,0.2)',
-                        borderRadius: '999px', padding: '5px 9px',
-                    }}>
-                        {quote.kind === 'quotation' ? quote.topic : (quote.category || quote.topic)}
-                    </span>
-                    <span style={{ fontFamily: 'var(--font-body)', fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)' }}>
-                        {quote.kind === 'quotation'
-                            ? 'Source-linked classic quotation'
-                            : `${quote.inspiredBy}-inspired original`}
-                    </span>
-                </div>
-                <p style={{
-                    fontFamily: 'var(--font-display)',
-                    fontSize: 'clamp(20px, 3vw, 25px)',
-                    fontWeight: 600,
-                    color: 'var(--text-heading)',
-                    lineHeight: 1.4,
-                    marginBottom: '12px',
-                    position: 'relative', zIndex: 1,
-                }}>
-                    &quot;{quote.text}&quot;
-                </p>
-                <p style={{
-                    fontFamily: 'var(--font-body)',
-                    fontSize: '11px',
-                    fontWeight: 700,
-                    letterSpacing: '0.08em',
-                    textTransform: 'uppercase',
-                    color: 'var(--text-muted)',
-                    position: 'relative', zIndex: 1,
-                }}>
-                    — {quote.author}
-                </p>
-                <p style={{
-                    fontFamily: 'var(--font-body)',
-                    fontSize: '10px',
-                    color: 'var(--text-muted)',
-                    opacity: 0.78,
-                    marginTop: '5px',
-                    position: 'relative', zIndex: 1,
-                }}>
-                    {quote.kind === 'quotation' && quote.sourceUrl ? (
-                        <a
-                            href={quote.sourceUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            style={{ color: 'inherit', textDecoration: 'underline', textUnderlineOffset: '2px' }}
-                        >
-                            {quote.source}{quote.translator ? ` · translated by ${quote.translator}` : ''}
-                        </a>
-                    ) : 'Original motivational writing · not official dialogue'}
-                </p>
-                <div style={{
-                    marginTop: '18px',
-                    padding: '16px 18px',
-                    borderRadius: '12px',
-                    border: '1px solid rgba(45,79,65,0.2)',
-                    background: 'rgba(45,79,65,0.08)',
-                    position: 'relative', zIndex: 1,
-                }}>
-                    {guide.modernText && (
-                        <div style={{ marginBottom: '12px' }}>
-                            <p style={{ fontFamily: 'var(--font-body)', fontSize: '10px', fontWeight: 700, letterSpacing: '0.1em', textTransform: 'uppercase', color: 'var(--text-muted)', marginBottom: '4px' }}>
-                                Easier wording
+                ) : (
+                    <div className="mobile-stack" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '18px', position: 'relative', zIndex: 1 }}>
+                        <div>
+                            <p style={{
+                                fontFamily: 'var(--font-body)', fontSize: '10px', fontWeight: 800,
+                                letterSpacing: '0.1em', textTransform: 'uppercase', color: 'var(--text-muted)',
+                                marginBottom: '6px',
+                            }}>
+                                Tiny boost
                             </p>
-                            <p style={{ fontFamily: 'var(--font-body)', fontSize: '13px', lineHeight: 1.55, color: 'var(--text-heading)' }}>
-                                {guide.modernText}
+                            <p style={{
+                                fontFamily: 'var(--font-display)', fontSize: 'clamp(20px, 3vw, 25px)',
+                                fontWeight: 600, color: 'var(--text-heading)', lineHeight: 1.3,
+                            }}>
+                                {quote.text}
+                            </p>
+                            <p style={{ fontFamily: 'var(--font-body)', fontSize: '12px', color: 'var(--text-muted)', marginTop: '7px' }}>
+                                <strong style={{ color: 'var(--text-heading)' }}>Try this:</strong> {quote.action}
                             </p>
                         </div>
-                    )}
-                    <p style={{ fontFamily: 'var(--font-body)', fontSize: '10px', fontWeight: 700, letterSpacing: '0.1em', textTransform: 'uppercase', color: 'var(--text-muted)', marginBottom: '4px' }}>
-                        What it means
-                    </p>
-                    <p style={{ fontFamily: 'var(--font-body)', fontSize: '13px', lineHeight: 1.55, color: 'var(--text-heading)' }}>
-                        {guide.meaning}
-                    </p>
-                    <p style={{ fontFamily: 'var(--font-body)', fontSize: '12px', lineHeight: 1.5, color: 'var(--text-muted)', marginTop: '8px' }}>
-                        <strong style={{ color: 'var(--text-heading)' }}>Your move:</strong> {guide.action}
-                    </p>
-                </div>
-                <button
-                    type="button"
-                    onClick={showAnotherQuote}
-                    style={{
-                        marginTop: '14px', display: 'inline-flex', alignItems: 'center', gap: '7px',
-                        border: '1px solid rgba(45,79,65,0.3)', borderRadius: '999px',
-                        background: 'rgba(255,255,255,0.45)', color: 'var(--text-heading)',
-                        padding: '8px 13px', fontFamily: 'var(--font-body)', fontSize: '11px',
-                        fontWeight: 800, letterSpacing: '0.06em', textTransform: 'uppercase',
-                        cursor: 'pointer', position: 'relative', zIndex: 1,
-                    }}
-                >
-                    <RefreshCw size={13} /> Another boost
-                </button>
-                </>}
+                        <button
+                            type="button"
+                            onClick={showAnotherQuote}
+                            className="glass-button mobile-full"
+                            style={{
+                                flexShrink: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '7px',
+                                borderRadius: '999px', color: 'var(--text-heading)', padding: '8px 13px',
+                                fontFamily: 'var(--font-body)', fontSize: '10px', fontWeight: 800,
+                                letterSpacing: '0.06em', textTransform: 'uppercase', cursor: 'pointer',
+                            }}
+                        >
+                            <RefreshCw size={12} /> Another one
+                        </button>
+                    </div>
+                )}
             </motion.div>
 
             {/* Weekly review — last 7 days at a glance */}
