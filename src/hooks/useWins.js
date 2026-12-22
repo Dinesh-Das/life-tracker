@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { readDataRows } from '../lib/sheetsApi';
 import { findLatestDateRowIndex } from '../lib/dateRows';
-import { resilientUpsertDateRow } from '../lib/syncQueue';
+import { getPendingDateRow, resilientUpsertDateRow } from '../lib/syncQueue';
 import { ensureDailyWinsSheet } from '../lib/sheetScaffold';
 import { format } from 'date-fns';
 import toast from 'react-hot-toast';
@@ -65,12 +65,13 @@ export function useWins(spreadsheetId, dateStr) {
             const rows = await readDataRows(spreadsheetId, 'DailyWins!A:F');
             if (request !== generation.current) return;
             const index = findLatestDateRowIndex(rows, targetDateStr);
-            const next = index === -1 ? { ...EMPTY } : {
-                Physical: rows[index][1] || '',
-                Mental: rows[index][2] || '',
-                Social: rows[index][3] || '',
-                Financial: rows[index][4] || '',
-                Spiritual: rows[index][5] || '',
+            const row = getPendingDateRow(spreadsheetId, 'DailyWins!A:F', targetDateStr) || rows[index];
+            const next = !row ? { ...EMPTY } : {
+                Physical: row[1] || '',
+                Mental: row[2] || '',
+                Social: row[3] || '',
+                Financial: row[4] || '',
+                Spiritual: row[5] || '',
             };
             currentRow.current = { date: targetDateStr, index: index === -1 ? null : index + 2 };
             latest.current = next;

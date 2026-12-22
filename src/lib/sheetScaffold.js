@@ -1,8 +1,9 @@
-import { createSpreadsheet, batchWrite, getSpreadsheet, addSheet, readRange } from './sheetsApi';
+import { createSpreadsheet, batchWrite, getSpreadsheet, addSheet, ensureSheetGrid, readRange } from './sheetsApi';
 import { MONTHS, DEFAULT_HABITS } from './constants';
 import { HABIT_HEADERS, serializeHabit, normalizeHabit } from './habitSchema';
 import { loadActiveHabits } from './habitRepository';
 import { legacyGlassesToLiters } from './waterUnits';
+import { JOURNAL_HEADERS } from './sheetHeaders';
 
 const metricsEnsurePromises = new Map();
 
@@ -49,7 +50,8 @@ export async function scaffoldSheet(userName) {
 
         for (let i = 1; i < allTabs.length; i++) {
             requests.push({
-                addSheet: { properties: { title: allTabs[i] } }
+                addSheet: { properties: { title: allTabs[i],
+                    ...(MONTHS.some(month => allTabs[i] === `${month} ${currentYear}`) ? { gridProperties: { columnCount: 33 } } : {}) } }
             });
         }
 
@@ -143,7 +145,7 @@ export async function scaffoldSheet(userName) {
         // Journal Tab
         spreadsheetRanges.push({
             range: 'JournalLogs!A1:D1',
-            values: [['Date', 'Morning Gratitude', 'Evening Review', 'Primary Focus']]
+            values: [JOURNAL_HEADERS]
         });
 
         // Focus Sessions Tab
@@ -186,7 +188,7 @@ export async function ensureJournalSheet(spreadsheetId) {
             // Initialize headers
             await batchWrite(spreadsheetId, [{
                 range: 'JournalLogs!A1:D1',
-                values: [['Date', 'Morning Gratitude', 'Evening Review', 'Primary Focus']]
+                values: [JOURNAL_HEADERS]
             }]);
             console.info('JournalLogs sheet initialized.');
         }
@@ -220,11 +222,16 @@ export async function ensureMonthTab(spreadsheetId, month, year, suppliedHabits 
     try {
         const spreadsheet = await getSpreadsheet(spreadsheetId, { allowOfflineFallback: false });
         const tabName = `${month} ${year}`;
-        const hasMonthTab = spreadsheet.sheets.some(s => s.properties.title === tabName);
+        const monthSheet = spreadsheet.sheets.find(s => s.properties.title === tabName);
+        const hasMonthTab = Boolean(monthSheet);
+
+        if (monthSheet?.properties.gridProperties?.columnCount < 33) {
+            await ensureSheetGrid(spreadsheetId, tabName, { columnCount: 33 });
+        }
 
         if (!hasMonthTab) {
             console.info(`${tabName} sheet missing. Adding now...`);
-            await addSheet(spreadsheetId, tabName);
+            await addSheet(spreadsheetId, tabName, { columnCount: 33 });
 
             const monthIndex = MONTHS.indexOf(month);
             const activeHabits = suppliedHabits || await loadActiveHabits(

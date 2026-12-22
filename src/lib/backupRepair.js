@@ -1,9 +1,11 @@
 import { format } from 'date-fns';
-import { addSheet, batchClear, batchWrite, getSpreadsheet } from './sheetsApi';
-import { collectAllData, download } from './exportData';
+import { addSheet, batchClear, batchWrite, colIndexToLabel, ensureSheetGrid, getSpreadsheet, writeWorkbookFormulas } from './sheetsApi';
+import { collectAllData, createWorkbookSnapshot, download } from './exportData';
+import { JOURNAL_HEADERS } from './sheetHeaders';
+import { clearSkipTokenClaims } from './skipTokenTransaction';
 import { ensureHabitsSheet, loadAllHabits, migrateHabitIdsAcrossMonths } from './habitRepository';
 import { ensureAppSettingsSheet, ensureDailyStateSheet, ensureFocusSheet, ensureMetricsSheet } from './sheetScaffold';
-import { clearQueuedOperations, withWorkbookWriteBarrier } from './syncQueue';
+import { retireQueuedForRestoredSheets, withWorkbookWriteBarrier } from './syncQueue';
 
 const REQUIRED = {
     Settings: ['ID', 'Habit Name'],
@@ -12,11 +14,15 @@ const REQUIRED = {
     AppSettings: ['Key', 'Value', 'Updated At'],
     Streaks: ['Habit ID', 'Current Streak', 'Best Streak', 'Last Done Date', 'Total Days'],
     DailyWins: ['Date', 'Physical', 'Mental', 'Social', 'Financial', 'Spiritual'],
-    JournalLogs: ['Date', 'Gratitude', 'Review', 'Focus'],
+    JournalLogs: JOURNAL_HEADERS,
     FocusLogs: ['Date', 'Start Time', 'Minutes', 'Mode', 'Session ID'],
+    Weekly: ['Week Key', 'Year', 'Month', 'Day Index', 'Task ID', 'Task Text', '✓ Done', 'Created', 'Order'],
+    Female: ['Date', 'Cycle Day', 'Phase', 'Flow Level', 'Mood', 'Energy (1-10)', 'Symptoms', 'Notes', 'Period Start?', 'Period End?', 'Sleep Quality', 'Cramps'],
+    SleepLogs: ['Date', 'Bedtime', 'Wake Time', 'Hours', 'Quality (1-5)', 'Nap (min)'],
+    MetricsLogs: ['Date', 'Water (L)', 'Weight'],
 };
 
-const MAX_RESTORE_COLUMNS = 52; // A:AZ — the same range used by exports
+const MAX_RESTORE_COLUMNS = 18278;
 const MAX_RESTORE_CELLS = 500_000;
 const INVALID_SHEET_TITLE_CHARS = ['\\', '/', '?', '*', '[', ']', ':'];
 
@@ -32,27 +38,40 @@ function validateBackupSheets(sheets) {
         if (!Array.isArray(rows) || rows.some(row => !Array.isArray(row))) {
             throw new Error(`Invalid row data in backup sheet: ${title}`);
         }
+        const width = rows.reduce((maximum, row) => Math.max(maximum, row.length), 0);
+        cells += width * rows.length;
         rows.forEach(row => {
             if (row.length > MAX_RESTORE_COLUMNS) {
-                throw new Error(`Backup sheet ${title} exceeds column AZ`);
+            throw new Error(`Backup sheet ${title} has too many columns`);
             }
             row.forEach(cell => {
                 const valid = cell === null || cell === undefined ||
                     ['string', 'number', 'boolean'].includes(typeof cell);
                 if (!valid) throw new Error(`Unsupported cell value in backup sheet: ${title}`);
             });
-            cells += MAX_RESTORE_COLUMNS;
         });
     });
     if (cells > MAX_RESTORE_CELLS) throw new Error('Backup is too large to restore safely in one operation');
     return sheets;
 }
 
+function validateFormulas(sheets, formulas = []) {
+    if (!Array.isArray(formulas)) throw new Error('Invalid backup formulas');
+    for (const item of formulas) {
+        if (!item || !Object.hasOwn(sheets, item.sheet) || !Number.isInteger(item.row) || item.row < 0 ||
+            item.row >= sheets[item.sheet].length || !Number.isInteger(item.column) || item.column < 0 ||
+            item.column >= sheets[item.sheet][item.row].length || typeof item.formula !== 'string' || !item.formula.startsWith('=')) {
+            throw new Error('Invalid backup formula');
+        }
+    }
+    return formulas;
+}
+
 export async function createBackup(spreadsheetId) {
-    const sheets = await collectAllData(spreadsheetId);
-    const payload = { format: 'lifetracker-backup', version: 3, createdAt: new Date().toISOString(), sheets };
+    const snapshot = await createWorkbookSnapshot(spreadsheetId);
+    const payload = { format: 'lifetracker-backup', version: 4, createdAt: new Date().toISOString(), ...snapshot };
     download(`lifetracker-backup-${format(new Date(), 'yyyy-MM-dd-HHmm')}.json`, JSON.stringify(payload, null, 2), 'application/json');
-    return { tabs: Object.keys(sheets).length };
+    return { tabs: Object.keys(snapshot.sheets).length };
 }
 
 export async function validateWorkbook(spreadsheetId) {
@@ -83,10 +102,13 @@ export async function repairWorkbook(spreadsheetId) {
         allowOfflineFallback: false,
     });
     const titles = new Set(metadata.sheets.map(sheet => sheet.properties.title));
+    const data = await collectAllData(spreadsheetId);
     const writes = [];
     for (const [title, headers] of Object.entries(REQUIRED)) {
         if (!titles.has(title)) await addSheet(spreadsheetId, title);
-        writes.push({ range: `'${title}'!A1:${String.fromCharCode(64 + headers.length)}1`, values: [headers] });
+        if (!titles.has(title) || headers.some((header, index) => String(data[title]?.[0]?.[index] || '') !== header)) {
+            writes.push({ range: `'${title}'!A1:${String.fromCharCode(64 + headers.length)}1`, values: [headers] });
+        }
     }
     if (writes.length) await batchWrite(spreadsheetId, writes);
     await Promise.all([ensureHabitsSheet(spreadsheetId), ensureDailyStateSheet(spreadsheetId), ensureAppSettingsSheet(spreadsheetId), ensureFocusSheet(spreadsheetId), ensureMetricsSheet(spreadsheetId)]);
@@ -100,44 +122,57 @@ export function parseBackupFile(file) {
         const parsed = JSON.parse(text);
         const sheets = parsed?.format === 'lifetracker-backup' ? parsed.sheets : parsed;
         validateBackupSheets(sheets);
-        return { ...parsed, sheets };
+        const formulas = validateFormulas(sheets, parsed?.format === 'lifetracker-backup' ? parsed.formulas : []);
+        return { ...parsed, sheets, formulas };
     });
 }
 
 export async function restoreBackup(spreadsheetId, backup) {
     const sheets = validateBackupSheets(backup?.sheets);
+    const formulas = validateFormulas(sheets, backup?.formulas);
     return withWorkbookWriteBarrier(spreadsheetId, async () => {
         const metadata = await getSpreadsheet(spreadsheetId, {
             forceRefresh: true,
             allowOfflineFallback: false,
         });
-        const existing = new Set(metadata.sheets.map(sheet => sheet.properties.title));
-        for (const title of Object.keys(sheets)) if (!existing.has(title)) await addSheet(spreadsheetId, title);
+        const existing = new Map(metadata.sheets.map(sheet => [sheet.properties.title, sheet.properties]));
+        const dimensions = new Map();
+        for (const [title, rows] of Object.entries(sheets)) {
+            const width = rows.reduce((maximum, row) => Math.max(maximum, row.length), 1);
+            const grid = existing.get(title)?.gridProperties || {};
+            const rowCount = Math.max(grid.rowCount || 0, rows.length + 1, 1000);
+            const columnCount = Math.max(grid.columnCount || 0, width, 26);
+            if (!existing.has(title)) await addSheet(spreadsheetId, title, { rowCount, columnCount });
+            else await ensureSheetGrid(spreadsheetId, title, { rowCount: rows.length + 1, columnCount });
+            dimensions.set(title, { width, columnCount });
+        }
 
-        // First overwrite every backed-up row, padding through AZ so stale cells
-        // to the right are removed. Only after all replacement values succeed do
-        // we clear rows below the restored snapshot. A failed write therefore
-        // leaves the original workbook recoverable instead of pre-cleared.
-        const writes = Object.entries(sheets)
-            .filter(([, rows]) => rows.length)
-            .map(([title, rows]) => ({
-                range: `'${title.replaceAll("'", "''")}'!A1:AZ${rows.length}`,
-                values: rows.map(row => [
-                    ...row.map(cell => cell ?? ''),
-                    ...Array(MAX_RESTORE_COLUMNS - row.length).fill(''),
-                ]),
-            }));
+        // Write the snapshot first, then clear cells outside its bounds.
+        const writes = Object.entries(sheets).filter(([, rows]) => rows.length).map(([title, rows]) => {
+            const { width } = dimensions.get(title);
+            return {
+                range: `'${title.replaceAll("'", "''")}'!A1:${colIndexToLabel(width - 1)}${rows.length}`,
+                values: rows.map(row => [...row.map(cell => cell ?? ''), ...Array(width - row.length).fill('')]),
+            };
+        });
         if (writes.length) await batchWrite(spreadsheetId, writes);
 
-        const trailingRanges = Object.entries(sheets).map(([title, rows]) => {
+        const trailingRanges = Object.entries(sheets).flatMap(([title, rows]) => {
             const escaped = title.replaceAll("'", "''");
-            return rows.length ? `'${escaped}'!A${rows.length + 1}:AZ` : `'${escaped}'!A:AZ`;
+            const { width, columnCount } = dimensions.get(title);
+            const last = colIndexToLabel(columnCount - 1);
+            const ranges = [rows.length ? `'${escaped}'!A${rows.length + 1}:${last}` : `'${escaped}'!A:${last}`];
+            if (rows.length && width < columnCount) {
+                ranges.push(`'${escaped}'!${colIndexToLabel(width)}1:${last}${rows.length}`);
+            }
+            return ranges;
         });
         if (trailingRanges.length) await batchClear(spreadsheetId, trailingRanges);
+        if (formulas.length) await writeWorkbookFormulas(spreadsheetId, formulas);
+        if (Object.hasOwn(sheets, 'Streaks')) await clearSkipTokenClaims(spreadsheetId);
 
-        // The restore is now the authoritative workbook state. Retire every
-        // operation queued before the replacement so it cannot replay later.
-        clearQueuedOperations(spreadsheetId);
+        // Only the tabs supplied in this backup have been replaced.
+        retireQueuedForRestoredSheets(spreadsheetId, Object.keys(sheets));
         return validateWorkbook(spreadsheetId);
     });
 }

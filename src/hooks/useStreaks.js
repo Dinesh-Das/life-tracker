@@ -1,59 +1,61 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { addDays, format, parseISO, subDays } from 'date-fns';
 import { isHabitScheduledForDate } from '../lib/habitSchedule';
+import { computeStreaks } from '../lib/streakLogic';
+import { loadHabitHistory } from '../lib/habitHistory';
 
+const key = date => format(date, 'yyyy-MM-dd');
 
-/**
- * Hook to calculate streaks from habit checks.
- * Check values may be:
- *   true   — habit completed that day
- *   'skip' — day was frozen with a skip token (bridges the streak,
- *            but does not increment it)
- *   falsy  — not completed
- */
+export function calculateHabitStreaks(habits, checks, history, year, monthIndex, asOf, globalPause) {
+    const result = {};
+    const prefix = key(new Date(year, monthIndex, 1)).slice(0, 7);
+    for (const habit of habits) {
+        const entries = { ...(history[habit.id] || {}) };
+        for (const [day, status] of Object.entries(checks[habit.id] || {})) {
+            entries[`${prefix}-${String(day).padStart(2, '0')}`] = status;
+        }
+        const dates = Object.keys(entries).filter(date => date <= asOf && entries[date] === true).sort();
+        if (!dates.length) {
+            result[habit.id] = { current: 0, best: 0 };
+            continue;
+        }
+        const skipped = [];
+        for (let day = parseISO(dates[0]); key(day) <= asOf; day = addDays(day, 1)) {
+            const date = key(day);
+            if (entries[date] === 'skip' || !isHabitScheduledForDate(habit, date, globalPause)) skipped.push(date);
+        }
+        const { current, best } = computeStreaks(dates, asOf, skipped);
+        result[habit.id] = { current, best };
+    }
+    return result;
+}
+
 export function useStreaks(habits, checks, options = {}) {
+    const now = new Date();
+    const year = options.year ?? now.getFullYear();
+    const monthIndex = options.monthIndex ?? now.getMonth();
+    const start = new Date(year, monthIndex, 1);
+    const startKey = key(start);
+    const end = new Date(year, monthIndex + 1, 0);
+    const today = key(now);
+    const asOf = key(end) < today ? key(end) : today;
+    const previousEnd = key(subDays(start, 1));
+    const historyKey = `${options.spreadsheetId || ''}:${previousEnd}`;
+    const [loaded, setLoaded] = useState(null);
+
+    useEffect(() => {
+        if (!options.spreadsheetId || !habits.length || startKey > today) return;
+        let active = true;
+        loadHabitHistory(options.spreadsheetId, habits, { through: previousEnd })
+            .then(history => { if (active) setLoaded({ key: historyKey, history }); })
+            .catch(error => { if (active) console.error('Failed to load streak history', error); });
+        return () => { active = false; };
+    }, [options.spreadsheetId, habits, previousEnd, historyKey, startKey, today]);
+
     const habitStreaks = useMemo(() => {
-        const streaks = {};
-        const todayDay = new Date().getDate();
-
-        habits.forEach(habit => {
-            const habitChecks = checks[habit.id] || {};
-            let current = 0;
-            let best = 0;
-            let tempStreak = 0;
-
-            // 1. Calculate Best Streak in current month.
-            // Skip days keep the run alive without adding to it.
-            for (let d = 1; d <= 31; d++) {
-                if (habitChecks[d] === true) { 
-                    tempStreak++;
-                    if (tempStreak > best) best = tempStreak;
-                } else if (habitChecks[d] === 'skip' || (options.year !== undefined && !isHabitScheduledForDate(habit, new Date(options.year, options.monthIndex, d), options.globalPause))) {
-                    // bridge — keep tempStreak as-is
-                } else {
-                    tempStreak = 0;
-                }
-            }
-
-            // 2. Calculate Current Streak (counting backwards from today)
-            const active = (d) => habitChecks[d] === true || habitChecks[d] === 'skip' || (options.year !== undefined && !isHabitScheduledForDate(habit, new Date(options.year, options.monthIndex, d), options.globalPause));
-            let d = todayDay;
-             if (!active(d)) d = todayDay - 1; // today not logged yet — try yesterday
-            while (d > 0 && active(d)) {
-                if (habitChecks[d] === true) current++;
-                d--;
-            }
-
-            streaks[habit.id] = { current, best };
-        });
-
-        return streaks;
-    }, [habits, checks, options.globalPause, options.monthIndex, options.year]);
-
-    const overallStreak = useMemo(() => {
-        // Count how many consecutive days any habit was completed
-        // For simplicity, we'll return the max of habit streaks
-        return Math.max(...Object.values(habitStreaks).map(s => s.current), 0);
-    }, [habitStreaks]);
-
-    return { habitStreaks, overallStreak };
+        if (key(new Date(year, monthIndex, 1)) > today) return Object.fromEntries(habits.map(h => [h.id, { current: 0, best: 0 }]));
+        return calculateHabitStreaks(habits, checks, loaded?.key === historyKey ? loaded.history : {},
+            year, monthIndex, asOf, options.globalPause);
+    }, [habits, checks, loaded, historyKey, year, monthIndex, asOf, today, options.globalPause]);
+    return { habitStreaks, overallStreak: Math.max(0, ...Object.values(habitStreaks).map(s => s.current)) };
 }

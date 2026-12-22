@@ -22,7 +22,7 @@ vi.mock('react-hot-toast', () => {
 import {
     enqueue, flush, getPendingDateRow, pendingCount, removeQueuedRecompute,
     resilientAppendRows, resilientAppendUniqueRow, resilientBatchWrite, resilientUpsertDateRow,
-    resilientUpsertKeyedRow, setActiveSpreadsheet,
+    resilientUpsertKeyedRow, retireQueuedForRestoredSheets, setActiveSpreadsheet,
 } from './syncQueue';
 
 const setOnline = (val) =>
@@ -42,6 +42,22 @@ beforeEach(() => {
 });
 
 describe('enqueue / pendingCount', () => {
+    it('retires only restored tabs and preserves other writes in mixed batches', () => {
+        enqueue({ type: 'upsertDateRow', spreadsheetId: 'id', range: 'JournalLogs!A:D', date: '2026-01-01', row: ['2026-01-01', 'note'] });
+        enqueue({ type: 'upsertDateRow', spreadsheetId: 'id', range: 'MetricsLogs!A:C', date: '2026-01-01', row: ['2026-01-01', '2'] });
+        enqueue({ type: 'batchWrite', spreadsheetId: 'id', data: [
+            { range: "'O''Brien'!A1", values: [['old']] },
+            { range: 'Settings!A1', values: [['keep']] },
+        ] });
+        enqueue({ type: 'appendRows', spreadsheetId: 'other', range: 'JournalLogs!A:D', rows: [['other']] });
+        retireQueuedForRestoredSheets('id', ['JournalLogs', "O'Brien"]);
+        expect(storedQueue()).toEqual(expect.arrayContaining([
+            expect.objectContaining({ range: 'MetricsLogs!A:C' }),
+            expect.objectContaining({ data: [{ range: 'Settings!A1', values: [['keep']] }] }),
+            expect.objectContaining({ spreadsheetId: 'other' }),
+        ]));
+        expect(pendingCount()).toBe(3);
+    });
     it('persists queued ops', () => {
         expect(pendingCount()).toBe(0);
         enqueue({ type: 'batchWrite', spreadsheetId: 'id', data: [] });

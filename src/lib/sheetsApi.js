@@ -152,15 +152,16 @@ export async function readDataRows(spreadsheetId, range, headerRows = 1, options
  * @param {string} spreadsheetId
  * @param {string[]} ranges
  */
-export async function batchRead(spreadsheetId, ranges) {
+export async function batchRead(spreadsheetId, ranges, { forceRefresh = false, allowOfflineFallback = true } = {}) {
     const key = `b:${spreadsheetId}:${ranges.join(',')}`;
     const offlineKey = `batch:${spreadsheetId}-${ranges.join(',')}`; // legacy key format — keep
-    const hit = fresh(key);
+    const hit = forceRefresh ? undefined : fresh(key);
     if (hit !== undefined) return hit;
 
     const normalizedRanges = ranges.map(normalizeReadRange);
     const generation = generations.get(spreadsheetId) || 0;
-    return dedupe(key, async () => {
+    const requestKey = `${key}:${forceRefresh ? 'force' : 'cached'}:${allowOfflineFallback ? 'fallback' : 'network-only'}`;
+    return dedupe(requestKey, async () => {
         try {
             const res = await SHEETS().values.batchGet({
                 spreadsheetId,
@@ -177,13 +178,46 @@ export async function batchRead(spreadsheetId, ranges) {
             }
             return data;
         } catch (err) {
-            if (canUseOfflineFallback(err)) {
+            if (allowOfflineFallback && canUseOfflineFallback(err)) {
                 const fallback = await cacheGet(offlineKey);
                 if (fallback !== undefined) return fallback;
             }
             throw err;
         }
     });
+}
+
+// Read user-entered values directly so backups retain formulas and literal strings.
+export async function readWorkbookCells(spreadsheetId) {
+    const response = await SHEETS().get({
+        spreadsheetId,
+        fields: 'sheets(properties(sheetId,title,gridProperties),data(startRow,startColumn,rowData(values(userEnteredValue))))',
+    });
+    return response.result;
+}
+
+export async function writeWorkbookFormulas(spreadsheetId, formulas) {
+    if (!formulas.length) return;
+    const metadata = await getSpreadsheet(spreadsheetId, { forceRefresh: true, allowOfflineFallback: false });
+    const ids = new Map(metadata.sheets.map(sheet => [sheet.properties.title, sheet.properties.sheetId]));
+    const requests = formulas.map(({ sheet, row, column, formula }) => {
+        if (!ids.has(sheet)) throw new Error(`Sheet not found: ${sheet}`);
+        return { updateCells: {
+            start: { sheetId: ids.get(sheet), rowIndex: row, columnIndex: column },
+            rows: [{ values: [{ userEnteredValue: { formulaValue: formula } }] }],
+            fields: 'userEnteredValue',
+        } };
+    });
+    for (let index = 0; index < requests.length; index += 500) {
+        await SHEETS().batchUpdate({ spreadsheetId, resource: { requests: requests.slice(index, index + 500) } });
+    }
+    invalidateSpreadsheet(spreadsheetId);
+}
+
+export async function applySpreadsheetRequests(spreadsheetId, requests) {
+    const response = await SHEETS().batchUpdate({ spreadsheetId, resource: { requests } });
+    invalidateSpreadsheet(spreadsheetId);
+    return response;
 }
 
 /**
@@ -307,17 +341,34 @@ export async function getSpreadsheet(
  * @param {string} spreadsheetId
  * @param {string} title
  */
-export async function addSheet(spreadsheetId, title) {
+export async function addSheet(spreadsheetId, title, gridProperties = null) {
     const res = await SHEETS().batchUpdate({
         spreadsheetId,
         resource: {
             requests: [{
-                addSheet: { properties: { title } }
+                addSheet: { properties: { title, ...(gridProperties ? { gridProperties } : {}) } }
             }]
         }
     });
     invalidateSpreadsheet(spreadsheetId);
     return res;
+}
+
+export async function ensureSheetGrid(spreadsheetId, title, { rowCount = 1, columnCount = 1 } = {}) {
+    const metadata = await getSpreadsheet(spreadsheetId, { forceRefresh: true, allowOfflineFallback: false });
+    const properties = metadata.sheets.find(sheet => sheet.properties.title === title)?.properties;
+    if (!properties) throw new Error(`Sheet not found: ${title}`);
+    const grid = properties.gridProperties || {};
+    const rows = Math.max(grid.rowCount || 0, rowCount);
+    const columns = Math.max(grid.columnCount || 0, columnCount);
+    if (rows === grid.rowCount && columns === grid.columnCount) return;
+    await SHEETS().batchUpdate({ spreadsheetId, resource: { requests: [{
+        updateSheetProperties: {
+            properties: { sheetId: properties.sheetId, gridProperties: { rowCount: rows, columnCount: columns } },
+            fields: 'gridProperties.rowCount,gridProperties.columnCount',
+        },
+    }] } });
+    invalidateSpreadsheet(spreadsheetId);
 }
 
 /**

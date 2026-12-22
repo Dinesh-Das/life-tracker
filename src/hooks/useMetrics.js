@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { readDataRows } from '../lib/sheetsApi';
 import { findLatestDateRowIndex } from '../lib/dateRows';
-import { resilientUpsertDateRow } from '../lib/syncQueue';
+import { getPendingDateRow, resilientUpsertDateRow } from '../lib/syncQueue';
 import { ensureMetricsSheet } from '../lib/sheetScaffold';
 import { format } from 'date-fns';
 import toast from 'react-hot-toast';
@@ -62,8 +62,9 @@ export function useMetrics(spreadsheetId, dateStr) {
             const rows = await readDataRows(spreadsheetId, 'MetricsLogs!A:C');
             if (request !== generation.current) return;
             const index = findLatestDateRowIndex(rows, targetDateStr);
-            const next = index === -1 ? { ...EMPTY } : {
-                water: rows[index][1] || '', weight: rows[index][2] || '',
+            const row = getPendingDateRow(spreadsheetId, 'MetricsLogs!A:C', targetDateStr) || rows[index];
+            const next = !row ? { ...EMPTY } : {
+                water: row[1] || '', weight: row[2] || '',
             };
             currentRow.current = { date: targetDateStr, index: index === -1 ? null : index + 2 };
             latest.current = next;

@@ -38,7 +38,7 @@ function Planner() {
         error: habitsError, reload: reloadHabits
     } = useHabits(spreadsheetId, currentMonth, currentYear, currentMonthIndex);
 
-    const { settings: productSettings, loading: productSettingsLoading } = useProductSettings(spreadsheetId);
+    const { settings: productSettings, loading: productSettingsLoading, error: settingsError, reload: reloadSettings } = useProductSettings(spreadsheetId);
     const today = new Date();
     const upToDay = elapsedDayLimit(currentYear, currentMonthIndex, daysInMonth, today);
     const globalPause = useMemo(() => ({
@@ -46,6 +46,7 @@ function Planner() {
         until: productSettings.pauseUntil || '',
     }), [productSettings.pauseFrom, productSettings.pauseUntil]);
     const { habitStreaks } = useStreaks(habits, checks, {
+        spreadsheetId,
         year: currentYear,
         monthIndex: currentMonthIndex,
         globalPause,
@@ -102,13 +103,13 @@ function Planner() {
 
     const isLoading = habitsLoading || tasksLoading || productSettingsLoading;
 
-    const dataError = habitsError || tasksError;
+    const dataError = habitsError || tasksError || settingsError;
 
     if (dataError) {
         return (
             <div className="flex-1 flex flex-col">
                 <Header title="Planner" subtitle={`${currentMonth} ${currentYear}`} saving={habitsSaving} />
-                <LoadErrorState title="Planner data could not be loaded" error={dataError} onRetry={() => { reloadHabits(); reloadTasks(); }} />
+                <LoadErrorState title="Planner data could not be loaded" error={dataError} onRetry={() => { reloadHabits(); reloadTasks(); reloadSettings(); }} />
             </div>
         );
     }

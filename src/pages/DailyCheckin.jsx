@@ -83,7 +83,7 @@ function DailyCheckin() {
     const sleep = useSleep(spreadsheetId, selectedDateStr);
     const metrics = useMetrics(spreadsheetId, selectedDateStr);
     const reflection = useJournal(spreadsheetId, selectedDateStr);
-    const { settings: productSettings } = useProductSettings(spreadsheetId);
+    const { settings: productSettings, loading: settingsLoading, error: settingsError, reload: reloadSettings } = useProductSettings(spreadsheetId);
     const { remindersOn, toggleReminders } = useReminders();
 
     // Local buffer so typing in the textarea doesn't re-render via hook state on every keystroke.
@@ -100,14 +100,14 @@ function DailyCheckin() {
         saveWin(catId, text);
     }, [saveWin]);
 
-    const loading = habitsLoading || winsLoading || sleep.loading || metrics.loading || reflection.loading;
+    const loading = habitsLoading || winsLoading || sleep.loading || metrics.loading || reflection.loading || settingsLoading;
     const saving = habitsSaving || winsSaving || sleep.saving || metrics.saving || reflection.saving;
-    const dataError = habitsError || winsError || sleep.error || metrics.error || reflection.error;
+    const dataError = habitsError || winsError || sleep.error || metrics.error || reflection.error || settingsError;
     const retrySelectedDate = useCallback(() => {
         void Promise.allSettled([
-            reloadHabits(), reloadWins(), sleep.reload(), metrics.reload(), reflection.reload(),
+            reloadHabits(), reloadWins(), sleep.reload(), metrics.reload(), reflection.reload(), reloadSettings(),
         ]);
-    }, [metrics, reflection, reloadHabits, reloadWins, sleep]);
+    }, [metrics, reflection, reloadHabits, reloadWins, reloadSettings, sleep]);
 
 
     const [mentalInput, setMentalInput] = useState(mentalState[activeDay] || '');
@@ -127,7 +127,7 @@ function DailyCheckin() {
         return genderVisibleHabits.filter(h => isHabitScheduledForDate(h, selectedDate, globalPause));
     }, [genderVisibleHabits, globalPause, selectedDate]);
 
-    const { habitStreaks } = useStreaks(visibleHabits, checks, { year: currentYear, monthIndex: currentMonthIndex, globalPause });
+    const { habitStreaks } = useStreaks(visibleHabits, checks, { spreadsheetId, year: currentYear, monthIndex: currentMonthIndex, globalPause });
     const [detailHabit, setDetailHabit] = useState(null);
     const [localSkipped, setLocalSkipped] = useState({});
     const [repaired, setRepaired] = useState({});

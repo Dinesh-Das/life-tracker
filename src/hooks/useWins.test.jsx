@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../lib/sheetsApi', () => ({ readDataRows: mocks.readDataRows }));
 vi.mock('../lib/sheetScaffold', () => ({ ensureDailyWinsSheet: mocks.ensureDailyWinsSheet }));
 vi.mock('../lib/syncQueue', () => ({
+    getPendingDateRow: () => null,
     resilientUpsertDateRow: mocks.resilientUpsertDateRow,
 }));
 vi.mock('react-hot-toast', () => ({ default: { error: vi.fn() } }));

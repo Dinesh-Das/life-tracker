@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { renderServiceWorker } from '../../scripts/inject-sw-assets.mjs';
+import { renderServiceWorker, shouldPrecacheAsset } from '../../scripts/inject-sw-assets.mjs';
 
 describe('service-worker production asset injection', () => {
+    it('keeps code and Latin WOFF2 fonts in the initial cache', () => {
+        expect(shouldPrecacheAsset('assets/route-abc.js')).toBe(true);
+        expect(shouldPrecacheAsset('assets/manrope-latin-400-normal-abc.woff2')).toBe(true);
+        expect(shouldPrecacheAsset('assets/manrope-cyrillic-400-normal-abc.woff2')).toBe(false);
+        expect(shouldPrecacheAsset('assets/manrope-latin-ext-400-normal-abc.woff2')).toBe(false);
+        expect(shouldPrecacheAsset('assets/manrope-latin-400-normal-abc.woff')).toBe(false);
+    });
     it('injects sorted hashed assets and a content-derived cache version', () => {
         const template = [
             "const CACHE_VERSION = 'lifetracker-__BUILD_CACHE_VERSION__';",

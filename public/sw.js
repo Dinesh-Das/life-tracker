@@ -29,8 +29,10 @@ function staleWhileRevalidate(request) {
     return caches.open(CACHE_VERSION).then((cache) =>
         cache.match(request).then((cached) => {
             const network = fetch(request)
-                .then((res) => {
-                    if (res && res.status === 200) cache.put(request, res.clone());
+                .then(async (res) => {
+                    if (res && res.status === 200) {
+                        try { await cache.put(request, res.clone()); } catch { /* cache may be full */ }
+                    }
                     return res;
                 })
                 .catch(() => cached);

@@ -6,11 +6,12 @@ import {
     MONTH_HABIT_ID_INDEX, MONTH_HABIT_START_ROW, dayColumn,
     decodeCheck, legacyLabelMatchesHabit, monthHabitRange,
 } from './sheetLayout';
-import { recomputeStreaksForHabit } from './streakRecompute';
+import { recomputeStreaksForHabits } from './streakRecompute';
+import { parseISO } from 'date-fns';
 
-export async function autoCheckLinkedHabits(spreadsheetId) {
+export async function autoCheckLinkedHabits(spreadsheetId, date = null) {
     if (!spreadsheetId) return [];
-    const now = new Date();
+    const now = date ? parseISO(date) : new Date();
     const habits = await loadActiveHabits(spreadsheetId, now);
     const linked = habits.filter(habit => habit.focusLink);
     if (!linked.length) return [];
@@ -36,12 +37,13 @@ export async function autoCheckLinkedHabits(spreadsheetId) {
     const toCheck = resolved.filter((habit, index) =>
         decodeCheck(cells?.[index]?.values?.[0]?.[0]) !== true
     );
-    if (!toCheck.length) return [];
-
-    await batchWrite(spreadsheetId, toCheck.map(habit => ({
-        range: `'${tabName}'!${column}${byId.get(habit.id)}`,
-        values: [['✓']],
-    })));
-    await Promise.all(toCheck.map(habit => recomputeStreaksForHabit(spreadsheetId, habit.id)));
+    if (toCheck.length) {
+        await batchWrite(spreadsheetId, toCheck.map(habit => ({
+            range: `'${tabName}'!${column}${byId.get(habit.id)}`,
+            values: [['✓']],
+        })));
+    }
+    // A previous attempt may have saved the checks before recomputation failed.
+    await recomputeStreaksForHabits(spreadsheetId, resolved.map(habit => habit.id));
     return toCheck.map(({ id, name, emoji }) => ({ id, name, emoji }));
 }

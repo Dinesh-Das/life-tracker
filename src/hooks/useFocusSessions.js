@@ -1,8 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { readDataRows } from '../lib/sheetsApi';
-import { resilientAppendUniqueRow } from '../lib/syncQueue';
+import { getPendingUniqueRows, resilientAppendUniqueRow, resilientLinkFocusHabits } from '../lib/syncQueue';
 import { ensureFocusSheet } from '../lib/sheetScaffold';
-import { autoCheckLinkedHabits } from '../lib/focusHabitLink';
 import { format, startOfWeek } from 'date-fns';
 import toast from 'react-hot-toast';
 
@@ -25,7 +24,11 @@ export function useFocusSessions(spreadsheetId) {
                 await ensureFocusSheet(spreadsheetId);
             }
             const rows = await readDataRows(spreadsheetId, 'FocusLogs!A:E');
-            setSessions((rows || [])
+            const merged = new Map();
+            for (const row of [...(rows || []), ...getPendingUniqueRows(spreadsheetId, 'FocusLogs!A:E')]) {
+                if (row?.[0]) merged.set(String(row[4] || `${row[0]}:${row[1]}:${merged.size}`), row);
+            }
+            setSessions([...merged.values()]
                 .filter(r => r && r[0])
                 .map(r => ({
                     date: String(r[0]),
@@ -72,8 +75,8 @@ export function useFocusSessions(spreadsheetId) {
             if (mode === 'WORK') {
                 // Focus-to-habit linking — best effort, never blocks the log
                 try {
-                    const checked = await autoCheckLinkedHabits(spreadsheetId);
-                    checked.forEach(h => toast.success(`${h.emoji} ${h.name} checked off 🔗`, { duration: 4000 }));
+                    const checked = await resilientLinkFocusHabits(spreadsheetId, entry.id, entry.date);
+                    if (Array.isArray(checked)) checked.forEach(h => toast.success(`${h.emoji} ${h.name} checked off 🔗`, { duration: 4000 }));
                 } catch (err) {
                     console.error('Focus habit link failed', err);
                 }

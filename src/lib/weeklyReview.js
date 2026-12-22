@@ -6,15 +6,15 @@ import {
     isNeutralStatus,
     targetPacePct,
 } from './habitAnalytics';
+import { parseISO } from 'date-fns';
 
 /**
- * Pure last-N-days summary computed from month-level habit data.
- * The window is clamped to the start of the month (day 1).
+ * Summarize either month-indexed data or explicit calendar dates.
  */
 export function buildWeeklyReview(habits, checks, mentalState, todayDay, windowSize = 7, options = {}) {
     const start = Math.max(1, todayDay - windowSize + 1);
-    const days = [];
-    for (let d = start; d <= todayDay; d++) days.push(d);
+    const days = options.dateKeys ? [...options.dateKeys] : [];
+    if (!options.dateKeys) for (let d = start; d <= todayDay; d++) days.push(d);
     if (habits.length === 0 || days.length === 0) return null;
 
     let done = 0;
@@ -23,9 +23,9 @@ export function buildWeeklyReview(habits, checks, mentalState, todayDay, windowS
         let count = 0;
         let eligible = 0;
         days.forEach(d => {
-            const status = checks[h.id]?.[d];
+            const status = options.dateKeys ? options.datedChecks?.[h.id]?.[d] : checks[h.id]?.[d];
             if (isNeutralStatus(status)) return;
-            const date = Number.isInteger(options.year) && Number.isInteger(options.monthIndex)
+            const date = options.dateKeys ? parseISO(d) : Number.isInteger(options.year) && Number.isInteger(options.monthIndex)
                 ? new Date(options.year, options.monthIndex, d)
                 : null;
             if (!isEligibleHabitDay(h, status, date, options.globalPause)) return;
@@ -61,13 +61,14 @@ export function buildWeeklyReview(habits, checks, mentalState, todayDay, windowS
         .sort((a, b) => a.pacePct - b.pacePct || b.shortfall - a.shortfall || a.name.localeCompare(b.name))[0] || null;
 
     const avgMood = (ds) => {
-        const vals = ds.map(d => mentalState[d]).filter(v => v !== undefined && v !== null);
+        const mood = options.dateKeys ? options.datedMental || {} : mentalState;
+        const vals = ds.map(d => mood[d]).filter(v => typeof v === 'number' && Number.isFinite(v));
         if (vals.length === 0) return null;
         return Math.round((vals.reduce((a, b) => a + b, 0) / vals.length) * 10) / 10;
     };
 
-    const prevDays = [];
-    for (let d = Math.max(1, start - windowSize); d < start; d++) prevDays.push(d);
+    const prevDays = options.previousDateKeys ? [...options.previousDateKeys] : [];
+    if (!options.previousDateKeys) for (let d = Math.max(1, start - windowSize); d < start; d++) prevDays.push(d);
 
     return {
         days: days.length,

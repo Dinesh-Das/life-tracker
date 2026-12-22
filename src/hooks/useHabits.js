@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { appendRows, readDataRows, readRange } from '../lib/sheetsApi';
-import { resilientBatchWrite, resilientUpsertDateRow } from '../lib/syncQueue';
+import { getPendingBatchWrites, resilientBatchWrite, resilientUpsertDateRow } from '../lib/syncQueue';
+import { applyPendingSheetWrites } from '../lib/pendingSheetWrites';
 import { getDaysInMonth, format } from 'date-fns';
 import { scheduleStreakRecompute } from '../lib/streakRecompute';
 import {
@@ -14,6 +15,7 @@ import {
 } from '../lib/sheetLayout';
 import toast from 'react-hot-toast';
 import { isFutureDay } from '../lib/habitAnalytics';
+import { legacyMoodValues, validMoodScore } from '../lib/legacyMood';
 
 const localDateKey = (date) => format(date, 'yyyy-MM-dd');
 
@@ -68,12 +70,12 @@ export function useHabits(spreadsheetId, currentMonth, currentYear, currentMonth
                 ]);
             }
 
-            const [monthRows, dailyRows] = await Promise.all([
+            const [cachedMonthRows, dailyRows] = await Promise.all([
                 readRange(spreadsheetId, monthHabitRange(tabName)),
                 readDataRows(spreadsheetId, `${DAILY_STATE_TAB}!A:C`),
             ]);
-            const legacyMentalSource = (monthRows || []).find(row => /mental state/i.test(String(row?.[0] || ''))) || [];
-            const legacyMental = [legacyMentalSource.slice(1, 32)];
+            const monthRows = applyPendingSheetWrites(cachedMonthRows, tabName, MONTH_HABIT_START_ROW, getPendingBatchWrites(spreadsheetId));
+            const legacyMental = legacyMoodValues(monthRows || [], allHabits);
 
             // Match against every definition. Migrated legacy habits often have an
             // ActiveFrom equal to the migration date even though older month rows
@@ -145,10 +147,10 @@ export function useHabits(spreadsheetId, currentMonth, currentYear, currentMonth
             });
 
             const legacyRowsToAppend = [];
-            (legacyMental?.[0] || []).forEach((value, index) => {
-                const score = Number.parseInt(value, 10);
+            legacyMental.forEach((value, index) => {
+                const score = validMoodScore(value);
                 const day = index + 1;
-                if (score < 1 || score > 10 || day > daysInMonth || nextMental[day] !== undefined) return;
+                if (score === null || day > daysInMonth || nextMental[day] !== undefined) return;
                 const date = localDateKey(new Date(currentYear, currentMonthIndex, day));
                 nextMental[day] = score;
                 legacyRowsToAppend.push([date, score, new Date().toISOString()]);

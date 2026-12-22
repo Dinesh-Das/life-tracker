@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { readDataRows } from '../lib/sheetsApi';
 import { findLatestDateRowIndex } from '../lib/dateRows';
-import { resilientUpsertDateRow } from '../lib/syncQueue';
+import { getPendingDateRow, resilientUpsertDateRow } from '../lib/syncQueue';
 import { ensureSleepSheet } from '../lib/sheetScaffold';
 import { format } from 'date-fns';
 import toast from 'react-hot-toast';
@@ -74,11 +74,12 @@ export function useSleep(spreadsheetId, dateStr) {
             const rows = await readDataRows(spreadsheetId, 'SleepLogs!A:F');
             if (request !== generation.current) return;
             const index = findLatestDateRowIndex(rows, targetDateStr);
-            const next = index === -1 ? { ...EMPTY } : {
-                bedtime: rows[index][1] || '',
-                wakeTime: rows[index][2] || '',
-                quality: rows[index][4] || '',
-                nap: rows[index][5] || '',
+            const row = getPendingDateRow(spreadsheetId, 'SleepLogs!A:F', targetDateStr) || rows[index];
+            const next = !row ? { ...EMPTY } : {
+                bedtime: row[1] || '',
+                wakeTime: row[2] || '',
+                quality: row[4] || '',
+                nap: row[5] || '',
             };
             currentRow.current = { date: targetDateStr, index: index === -1 ? null : index + 2 };
             latest.current = next;

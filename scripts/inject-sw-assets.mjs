@@ -17,6 +17,13 @@ async function walkFiles(directory, relativeTo = directory) {
     return files;
 }
 
+// Font subsets and older font formats are cached on demand. Keep all code
+// chunks available offline, along with the Latin WOFF2 font files.
+export function shouldPrecacheAsset(file) {
+    if (/\.(woff2?|ttf|otf)$/i.test(file)) return /-latin-\d+-(?:normal|italic)-[^/]+\.woff2$/i.test(file);
+    return true;
+}
+
 export function renderServiceWorker(template, assets, cacheVersion) {
     const assetMarker = '/* __BUILD_ASSETS__ */ []';
     const versionMarker = '__BUILD_CACHE_VERSION__';
@@ -31,7 +38,8 @@ export function renderServiceWorker(template, assets, cacheVersion) {
 export async function injectServiceWorkerAssets(distDirectory) {
     const allFiles = (await walkFiles(distDirectory)).sort();
     const assetFiles = allFiles.filter(file => file.startsWith(`assets${path.sep}`) || file.startsWith('assets/'));
-    const assetUrls = assetFiles.map(file => `/${file.split(path.sep).map(encodeURIComponent).join('/')}`);
+    const assetUrls = assetFiles.filter(shouldPrecacheAsset)
+        .map(file => `/${file.split(path.sep).map(encodeURIComponent).join('/')}`);
 
     const hash = createHash('sha256');
     for (const file of allFiles) {

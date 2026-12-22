@@ -7,6 +7,15 @@ const habits = [
 ];
 
 describe('buildWeeklyReview', () => {
+    it('summarizes full calendar windows across a year boundary', () => {
+        const r = buildWeeklyReview([habits[0]], {}, {}, 2, 7, {
+            dateKeys: ['2025-12-27', '2025-12-28', '2025-12-29', '2025-12-30', '2025-12-31', '2026-01-01', '2026-01-02'],
+            previousDateKeys: ['2025-12-20'],
+            datedChecks: { a: { '2025-12-31': true, '2026-01-01': true } },
+            datedMental: { '2025-12-31': 8, '2025-12-20': 4 },
+        });
+        expect(r).toMatchObject({ days: 7, completionPct: 29, moodAvg: 8, moodPrevAvg: 4 });
+    });
     it('summarizes the last 7 days', () => {
         const checks = {
             a: { 8: true, 9: true, 10: true, 11: true, 12: true, 13: true, 14: true }, // 7/7

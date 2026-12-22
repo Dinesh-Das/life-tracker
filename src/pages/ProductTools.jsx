@@ -33,7 +33,7 @@ const action = 'system-action-button';
 export default function ProductTools() {
     const { spreadsheetId } = useAuth();
     const { habits, status, saving, saveHabits } = useSettings(spreadsheetId);
-    const { settings, save: saveSetting } = useProductSettings(spreadsheetId);
+    const { settings, loading: settingsLoading, error: settingsError, reload: reloadSettings, save: saveSetting } = useProductSettings(spreadsheetId);
     const [report, setReport] = useState(null);
     const [busy, setBusy] = useState('');
     const [pause, setPause] = useState({ from: settings.pauseFrom || '', until: settings.pauseUntil || '' });
@@ -90,8 +90,11 @@ export default function ProductTools() {
             <section className="glass-card" style={card}>
                 <h2 className="tool-title"><PauseCircle size={19} /> Vacation / pause mode</h2>
                 <p className="tool-copy">Scheduled days in this range are neutral and excluded from the Daily checklist.</p>
+                {settingsError && <p role="alert">Pause settings could not be loaded. <button type="button" className={action} onClick={reloadSettings}>Retry</button></p>}
+                <fieldset disabled={settingsLoading || !!settingsError || !!busy}>
                 <div className="tool-fields"><label>From<input type="date" value={pause.from} onChange={e => setPause({ ...pause, from: e.target.value })} /></label><label>Until<input type="date" value={pause.until} onChange={e => setPause({ ...pause, until: e.target.value })} /></label></div>
                 <div className="tool-actions"><button className={action} onClick={() => run('pause', async () => { await saveSetting('pauseFrom', pause.from); await saveSetting('pauseUntil', pause.until); }, 'Pause dates saved')}><PauseCircle size={15} /> Save pause</button><button className={action} onClick={() => run('pause', async () => { setPause({ from: '', until: '' }); await saveSetting('pauseFrom', ''); await saveSetting('pauseUntil', ''); }, 'Pause cleared')}><RotateCcw size={15} /> Clear</button></div>
+                </fieldset>
             </section>
 
             <section className="glass-card" style={card}>

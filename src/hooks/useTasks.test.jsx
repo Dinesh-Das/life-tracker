@@ -22,6 +22,7 @@ vi.mock('react-hot-toast', () => {
 });
 
 import { useTasks } from './useTasks';
+import { getPendingKeyedRows } from '../lib/syncQueue';
 
 let container;
 let root;
@@ -34,6 +35,8 @@ function Probe() {
 
 beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.clear();
+    Object.defineProperty(navigator, 'onLine', { value: false, configurable: true });
     mocks.readDataRows.mockResolvedValue([
         ['2026-W06-M7', '2026', '7', '0', 'task-1', 'Carry across month', 'FALSE', '', '1'],
     ]);
@@ -43,9 +46,26 @@ beforeEach(() => {
 
 afterEach(async () => {
     await act(async () => root.unmount());
+    Object.defineProperty(navigator, 'onLine', { value: true, configurable: true });
+    localStorage.clear();
 });
 
 describe('useTasks week identity', () => {
+    it('queues and restores edits to a new task before its first sync', async () => {
+        mocks.readDataRows.mockResolvedValue([]);
+        await act(async () => root.render(<Probe />));
+        await act(async () => current.addTask(0, 'Walk'));
+        const id = current.tasks[0][0].id;
+        await act(async () => current.toggleTask(0, id));
+        await act(async () => current.updateTask(0, id, { text: 'Walk outside' }));
+        await act(async () => current.reload());
+        expect(current.tasks[0][0]).toMatchObject({ id, text: 'Walk outside', done: true });
+        expect(getPendingKeyedRows('sheet', 'Weekly!A:I')).toHaveLength(1);
+        await act(async () => current.deleteTask(0, id));
+        await act(async () => current.reload());
+        expect(current.tasks[0]).toEqual([]);
+        expect(getPendingKeyedRows('sheet', 'Weekly!A:I')[0].row[5]).toBe('');
+    });
     it('shows a legacy August task in the same week when that week is viewed from September', async () => {
         await act(async () => root.render(<Probe />));
         await vi.waitFor(() => expect(current.loading).toBe(false));

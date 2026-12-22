@@ -31,6 +31,9 @@ function operationStorageKey(entry, preserveLegacyId = false) {
     if (!preserveLegacyId && entry.type === 'appendUniqueRow') {
         return `${OP_PREFIX}unique:${encodeURIComponent(entry.spreadsheetId)}:${encodeURIComponent(entry.range)}:${encodeURIComponent(entry.uniqueKey)}`;
     }
+    if (!preserveLegacyId && entry.type === 'linkFocusHabits') {
+        return `${OP_PREFIX}focus-link:${encodeURIComponent(entry.spreadsheetId)}:${encodeURIComponent(entry.sessionId)}`;
+    }
     if (!preserveLegacyId && entry.type === 'upsertKeyedRow') {
         return `${OP_PREFIX}keyed:${encodeURIComponent(entry.spreadsheetId)}:${encodeURIComponent(entry.range)}:${encodeURIComponent(entry.keySignature)}`;
     }
@@ -157,6 +160,7 @@ function persistOperation(entry) {
 }
 
 export const pendingCount = () => loadQueue().length;
+export const pendingWorkbookCount = spreadsheetId => loadQueue().filter(op => op.spreadsheetId === spreadsheetId).length;
 
 export function setActiveSpreadsheet(spreadsheetId) {
     const next = spreadsheetId || null;
@@ -177,6 +181,37 @@ export function clearQueuedOperations(spreadsheetId = null) {
             ));
         }
     } catch { /* noop */ }
+}
+
+function rangeSheetTitle(range) {
+    const text = String(range || '');
+    const separator = text.lastIndexOf('!');
+    if (separator < 0) return null;
+    const title = text.slice(0, separator);
+    return title.startsWith("'") && title.endsWith("'")
+        ? title.slice(1, -1).replaceAll("''", "'") : title;
+}
+
+// A partial restore supersedes only writes targeting the restored tabs.
+// Keep other tabs' operations, including mixed legacy batch writes.
+export function retireQueuedForRestoredSheets(spreadsheetId, titles) {
+    migrateLegacyQueue();
+    const restored = new Set(titles);
+    operationRecords().forEach(({ entry }) => {
+        if (entry.spreadsheetId !== spreadsheetId) return;
+        if (entry.type === 'batchWrite' && Array.isArray(entry.data)) {
+            const remaining = entry.data.filter(write => !restored.has(rangeSheetTitle(write.range)));
+            if (remaining.length === entry.data.length) return;
+            if (remaining.length) {
+                const replacement = { ...entry, id: crypto.randomUUID(), data: remaining };
+                delete replacement.writeRange;
+                if (!persistOperation(replacement)) throw new Error('Could not preserve pending changes');
+            }
+            removeOperationVersion(entry);
+        } else if (restored.has(rangeSheetTitle(entry.range))) {
+            removeOperationVersion(entry);
+        }
+    });
 }
 
 export function removeQueuedRecompute(spreadsheetId, habitId, operationId = null) {
@@ -287,6 +322,16 @@ async function upsertKeyedRow(op, options = {}) {
                 String(row?.[columnIndex] ?? '') === op.keyValues[keyIndex]);
             if (matches) rowIndex = index + 2;
         });
+        if (rowIndex === -1 && Array.isArray(op.legacyRow)) {
+            const matches = rows.flatMap((row, index) => {
+                const equal = Array.from({ length: op.legacyRow.length }, (_, column) =>
+                    String(row?.[column] ?? '') === String(op.legacyRow[column] ?? '')
+                ).every(Boolean);
+                return equal ? [index + 2] : [];
+            });
+            if (matches.length !== 1) throw new Error('The legacy row could not be identified uniquely');
+            rowIndex = matches[0];
+        }
         if (rowIndex === -1) return appendRows(op.spreadsheetId, op.range, [op.row]);
         return batchWrite(op.spreadsheetId, [{
             range: rowWriteRange(op.range, rowIndex),
@@ -380,6 +425,10 @@ async function runOp(op, options = {}) {
     if (op.type === 'upsertDateRow') return upsertDateRow(op, options);
     if (op.type === 'upsertKeyedRow') return upsertKeyedRow(op, options);
     if (op.type === 'appendUniqueRow') return appendUniqueRow(op, options);
+    if (op.type === 'linkFocusHabits') {
+        const { autoCheckLinkedHabits } = await import('./focusHabitLink');
+        return autoCheckLinkedHabits(op.spreadsheetId, op.date);
+    }
     if (op.type === 'recomputeStreak') {
         const { recomputeStreaksForHabit } = await import('./streakRecompute');
         return recomputeStreaksForHabit(op.spreadsheetId, op.habitId);
@@ -545,7 +594,7 @@ export async function resilientUpsertDateRow(spreadsheetId, range, row, knownRow
 }
 
 /** Upsert one logical row identified by one or more stable key columns. */
-export async function resilientUpsertKeyedRow(spreadsheetId, range, row, keyColumnIndexes = [0]) {
+export async function resilientUpsertKeyedRow(spreadsheetId, range, row, keyColumnIndexes = [0], legacyRow = null) {
     const indexes = [...new Set(keyColumnIndexes)];
     if (!indexes.length || indexes.some(index => !Number.isInteger(index) || index < 0)) {
         throw new Error('A keyed row requires valid key column indexes');
@@ -555,9 +604,46 @@ export async function resilientUpsertKeyedRow(spreadsheetId, range, row, keyColu
     const keySignature = JSON.stringify(indexes.map((index, position) => [index, keyValues[position]]));
     const op = {
         type: 'upsertKeyedRow', spreadsheetId, range, row,
-        keyColumnIndexes: indexes, keyValues, keySignature,
+        keyColumnIndexes: indexes, keyValues, keySignature, legacyRow,
     };
     return runResilientLogicalOperation(op);
+}
+
+export function getPendingKeyedRows(spreadsheetId, range) {
+    migrateLegacyQueue();
+    return operationRecords().map(record => record.entry)
+        .filter(entry => entry.type === 'upsertKeyedRow' && entry.spreadsheetId === spreadsheetId && entry.range === range)
+        .sort((a, b) => (a.ts || 0) - (b.ts || 0));
+}
+
+export function getPendingUniqueRows(spreadsheetId, range) {
+    migrateLegacyQueue();
+    return operationRecords().map(record => record.entry)
+        .filter(entry => entry.type === 'appendUniqueRow' && entry.spreadsheetId === spreadsheetId && entry.range === range)
+        .sort((a, b) => (a.ts || 0) - (b.ts || 0)).map(entry => [...entry.row]);
+}
+
+export function getPendingBatchWrites(spreadsheetId) {
+    return loadQueue().filter(entry => entry.type === 'batchWrite' && entry.spreadsheetId === spreadsheetId)
+        .flatMap(entry => entry.data || []);
+}
+
+export async function resilientLinkFocusHabits(spreadsheetId, sessionId, date) {
+    const op = { type: 'linkFocusHabits', spreadsheetId, sessionId, date };
+    return withWorkbookWriteBarrier(spreadsheetId, async () => {
+        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+            enqueue(op);
+            return { queued: true };
+        }
+        try {
+            return await runOp(op);
+        } catch (error) {
+            if (!isRetryable(error)) throw error;
+            enqueue(op);
+            notifyQueued();
+            return { queued: true };
+        }
+    });
 }
 
 /** Append a row exactly once using a stable key stored in one of its columns. */
